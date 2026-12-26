@@ -11,11 +11,11 @@ npm start
 
 The site listens on [http://127.0.0.1:4173](http://127.0.0.1:4173).
 
-Submissions are stored in `data/vibemarq.db` (SQLite). The file is created on first start and survives process restarts.
+Locally, submissions are stored in `.pglite/`. When published, the app uses its Postgres database.
 
 ## API
 
-- `GET /api/health` — storage check and submission counts
+- `GET /api/health` — liveness check
 - `POST /api/submit` — `kind` is `app`, `sponsor`, or `waitlist`
 
 ## Accuracy

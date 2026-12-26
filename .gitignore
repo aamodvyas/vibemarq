@@ -1,4 +1,5 @@
 node_modules/
+.pglite/
 data/*.db
 data/*.db-*
 data/*.sqlite

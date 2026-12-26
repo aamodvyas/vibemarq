@@ -1,49 +1,11 @@
 "use strict";
 
 const express = require("express");
-const Database = require("better-sqlite3");
-const fs = require("fs");
 const path = require("path");
+const { sql } = require("./db");
 
 const PORT = Number(process.env.PORT) || 4173;
 const ROOT = __dirname;
-const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
-const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, "vibemarq.db");
-
-fs.mkdirSync(DATA_DIR, { recursive: true });
-
-const db = new Database(DB_PATH);
-db.pragma("journal_mode = WAL");
-db.pragma("foreign_keys = ON");
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS submissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('app', 'sponsor', 'waitlist')),
-    email TEXT NOT NULL,
-    dedupe_key TEXT NOT NULL,
-    payload TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE (kind, dedupe_key)
-  );
-  CREATE INDEX IF NOT EXISTS idx_submissions_kind_created
-    ON submissions (kind, created_at);
-`);
-
-const insertSubmission = db.prepare(`
-  INSERT INTO submissions (kind, email, dedupe_key, payload)
-  VALUES (@kind, @email, @dedupe_key, @payload)
-`);
-
-const findSubmission = db.prepare(`
-  SELECT id, kind, email, created_at
-  FROM submissions
-  WHERE kind = ? AND dedupe_key = ?
-`);
-
-const countByKind = db.prepare(`
-  SELECT kind, COUNT(*) AS n FROM submissions GROUP BY kind
-`);
 
 const CATEGORIES = new Set([
   "Productivity",
@@ -218,28 +180,29 @@ function validateWaitlist(body) {
   };
 }
 
+function duplicateMessage(kind) {
+  if (kind === "waitlist") return "This email is already on the early-access list.";
+  if (kind === "app") return "This live URL is already submitted.";
+  return "This brand and email are already on file for sponsorship.";
+}
+
 const app = express();
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
 app.use(express.json({ limit: "32kb" }));
 app.use(express.static(path.join(ROOT, "public"), { extensions: ["html"] }));
 
-app.get("/api/health", (_req, res) => {
-  const counts = Object.fromEntries(
-    countByKind.all().map((row) => [row.kind, row.n])
-  );
-  res.json({
-    ok: true,
-    storage: "sqlite",
-    submissions: {
-      app: counts.app || 0,
-      sponsor: counts.sponsor || 0,
-      waitlist: counts.waitlist || 0,
-    },
-  });
+app.get("/api/health", async (_req, res) => {
+  try {
+    await sql("select 1 as ok");
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("health_failed", err && err.message);
+    res.status(500).json({ ok: false });
+  }
 });
 
-app.post("/api/submit", rateLimit, (req, res) => {
+app.post("/api/submit", rateLimit, async (req, res) => {
   const kind = cleanText(req.body && req.body.kind, 20);
   let parsed;
 
@@ -258,31 +221,29 @@ app.post("/api/submit", rateLimit, (req, res) => {
     });
   }
 
-  const existing = findSubmission.get(kind, parsed.dedupeKey);
-  if (existing) {
-    const duplicateMessage =
-      kind === "waitlist"
-        ? "This email is already on the early-access list."
-        : kind === "app"
-          ? "This live URL is already submitted."
-          : "This brand and email are already on file for sponsorship.";
-    return res.status(409).json({
-      ok: false,
-      duplicate: true,
-      error: duplicateMessage,
-    });
-  }
-
   try {
-    const result = insertSubmission.run({
-      kind,
-      email: parsed.email,
-      dedupe_key: parsed.dedupeKey,
-      payload: JSON.stringify(parsed.payload),
-    });
+    const existing = await sql(
+      "select id from submissions where kind = $1 and dedupe_key = $2",
+      [kind, parsed.dedupeKey]
+    );
+    if (existing.length) {
+      return res.status(409).json({
+        ok: false,
+        duplicate: true,
+        error: duplicateMessage(kind),
+      });
+    }
+
+    const inserted = await sql(
+      `insert into submissions (kind, email, dedupe_key, payload)
+       values ($1, $2, $3, $4)
+       returning id`,
+      [kind, parsed.email, parsed.dedupeKey, JSON.stringify(parsed.payload)]
+    );
+
     return res.status(201).json({
       ok: true,
-      id: result.lastInsertRowid,
+      id: inserted[0] && inserted[0].id,
       kind,
       message:
         kind === "app"
@@ -292,7 +253,7 @@ app.post("/api/submit", rateLimit, (req, res) => {
             : "You are on the early-access list.",
     });
   } catch (err) {
-    if (String(err && err.message).includes("UNIQUE")) {
+    if (err && (err.code === "23505" || String(err.message).includes("unique"))) {
       return res.status(409).json({
         ok: false,
         duplicate: true,
@@ -317,5 +278,4 @@ app.use((err, _req, res, _next) => {
 
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`VibeMarq listening on http://127.0.0.1:${PORT}`);
-  console.log(`SQLite database: ${DB_PATH}`);
 });

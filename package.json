@@ -5,7 +5,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "build": "node scripts/migrate.mjs"
   },
   "engines": {
     "node": ">=18"
@@ -13,8 +14,9 @@
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
-    "express": "^5.3.0"
+    "@electric-sql/pglite": "^0.6.4",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "playwright-core": "^1.66.1"
