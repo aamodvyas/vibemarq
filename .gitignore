@@ -1,0 +1,9 @@
+node_modules/
+.pglite/
+data/*.db
+data/*.db-*
+data/*.sqlite
+.env
+.DS_Store
+*.log
+.playwright/
